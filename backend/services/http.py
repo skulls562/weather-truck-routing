@@ -11,7 +11,8 @@ from urllib3.util.retry import Retry
 
 from services.errors import ExternalServiceError
 
-_RETRY_STATUSES = (429, 500, 502, 503, 504)
+# 429 is not retried: waiting out a rate limit is slower than using the fallback weather provider.
+_RETRY_STATUSES = (500, 502, 503, 504)
 
 
 def _build_session() -> requests.Session:
