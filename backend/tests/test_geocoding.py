@@ -74,3 +74,47 @@ def test_empty_photon_answer_tries_the_next_provider():
     responses.add(responses.GET, PHOTON, json={"features": []})
     responses.add(responses.GET, NOMINATIM, body=json.dumps(NOMINATIM_BODY))
     assert geocoding.search("Chicago")[0].lat == 41.8
+
+
+OPEN_METEO = "https://geocoding-api.open-meteo.com/v1/search"
+OPEN_METEO_BODY = {
+    "results": [
+        {
+            "name": "Chicago",
+            "admin1": "Illinois",
+            "country": "United States",
+            "latitude": 41.85,
+            "longitude": -87.65,
+        },
+        {
+            "name": "Chicago",
+            "admin1": "Texas",
+            "country": "United States",
+            "latitude": 33.1,
+            "longitude": -96.9,
+        },
+    ]
+}
+
+
+@override_settings(GEOCODERS=["open_meteo", "photon"])
+@responses.activate
+def test_open_meteo_uses_the_state_part_of_the_query():
+    responses.add(responses.GET, OPEN_METEO, json=OPEN_METEO_BODY)
+    places = geocoding.search("Chicago, TX")
+    assert [(p.label, p.lat) for p in places] == [("Chicago, Texas, United States", 33.1)]
+    assert "name=Chicago" in responses.calls[0].request.url
+
+
+@override_settings(GEOCODERS=["open_meteo", "photon"])
+@responses.activate
+def test_open_meteo_without_state_returns_results_in_provider_order():
+    responses.add(responses.GET, OPEN_METEO, json=OPEN_METEO_BODY)
+    assert geocoding.search("Chicago", limit=1)[0].label == "Chicago, Illinois, United States"
+
+
+@override_settings(GEOCODERS=["open_meteo", "photon"])
+@responses.activate
+def test_unknown_state_falls_back_to_all_results():
+    responses.add(responses.GET, OPEN_METEO, json=OPEN_METEO_BODY)
+    assert len(geocoding.search("Chicago, ZZ")) == 2

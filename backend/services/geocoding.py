@@ -1,7 +1,7 @@
-"""Geocoding with Photon first and Nominatim (OpenStreetMap) as fallback, cached.
+"""Geocoding with Open-Meteo first, then Photon, then Nominatim (OpenStreetMap), cached.
 
-Nominatim blocks many shared cloud IPs, so Photon (also OpenStreetMap data, no key) is tried first.
-Nominatim calls stay rate-limited to 1 req/s.
+Nominatim and Photon were unreachable or blocked from a shared cloud IP (Render), while the
+Open-Meteo geocoder answers, so it goes first. Nominatim calls stay rate-limited to 1 req/s.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from services.http import get_json
 
 SERVICE = "Nominatim"
 PHOTON_SERVICE = "Photon"
+OPEN_METEO_SERVICE = "Open-Meteo geocoding"
 CACHE_TTL_S = 24 * 3600
 _throttle_lock = threading.Lock()
 _last_call = 0.0
@@ -75,7 +76,90 @@ def _search_nominatim(text: str, limit: int) -> list[Place]:
     return _parse(get_json(SERVICE, f"{settings.NOMINATIM_URL}/search", params))
 
 
-_PROVIDERS = {"photon": _search_photon, "nominatim": _search_nominatim}
+US_STATES = {
+    "AL": "Alabama",
+    "AK": "Alaska",
+    "AZ": "Arizona",
+    "AR": "Arkansas",
+    "CA": "California",
+    "CO": "Colorado",
+    "CT": "Connecticut",
+    "DE": "Delaware",
+    "FL": "Florida",
+    "GA": "Georgia",
+    "HI": "Hawaii",
+    "ID": "Idaho",
+    "IL": "Illinois",
+    "IN": "Indiana",
+    "IA": "Iowa",
+    "KS": "Kansas",
+    "KY": "Kentucky",
+    "LA": "Louisiana",
+    "ME": "Maine",
+    "MD": "Maryland",
+    "MA": "Massachusetts",
+    "MI": "Michigan",
+    "MN": "Minnesota",
+    "MS": "Mississippi",
+    "MO": "Missouri",
+    "MT": "Montana",
+    "NE": "Nebraska",
+    "NV": "Nevada",
+    "NH": "New Hampshire",
+    "NJ": "New Jersey",
+    "NM": "New Mexico",
+    "NY": "New York",
+    "NC": "North Carolina",
+    "ND": "North Dakota",
+    "OH": "Ohio",
+    "OK": "Oklahoma",
+    "OR": "Oregon",
+    "PA": "Pennsylvania",
+    "RI": "Rhode Island",
+    "SC": "South Carolina",
+    "SD": "South Dakota",
+    "TN": "Tennessee",
+    "TX": "Texas",
+    "UT": "Utah",
+    "VT": "Vermont",
+    "VA": "Virginia",
+    "WA": "Washington",
+    "WV": "West Virginia",
+    "WI": "Wisconsin",
+    "WY": "Wyoming",
+    "DC": "District of Columbia",
+}
+
+
+def _matches_region(result: dict[str, Any], region: str) -> bool:
+    admin = str(result.get("admin1", "")).lower()
+    wanted = US_STATES.get(region.upper(), region).lower()
+    return admin == wanted
+
+
+def _search_open_meteo(text: str, limit: int) -> list[Place]:
+    """Search by place name only: "Chicago, IL" is split into a name and a region."""
+    name, _, region = (part.strip() for part in text.partition(","))
+    params: dict[str, str | int] = {"name": name, "count": 10, "language": "en", "format": "json"}
+    countries = [c for c in settings.GEOCODE_COUNTRIES.split(",") if c.strip()]
+    if len(countries) == 1:
+        params["countryCode"] = countries[0].strip().upper()
+    payload = get_json(OPEN_METEO_SERVICE, f"{settings.OPEN_METEO_GEOCODING_URL}/v1/search", params)
+    results: list[dict[str, Any]] = payload.get("results", [])
+    if region:
+        results = [r for r in results if _matches_region(r, region)] or results
+    places = []
+    for r in results[:limit]:
+        label = ", ".join(str(r[k]) for k in ("name", "admin1", "country") if r.get(k))
+        places.append(Place(label, float(r["latitude"]), float(r["longitude"])))
+    return places
+
+
+_PROVIDERS = {
+    "open_meteo": _search_open_meteo,
+    "photon": _search_photon,
+    "nominatim": _search_nominatim,
+}
 
 
 def search(query: str, limit: int = 5) -> list[Place]:
