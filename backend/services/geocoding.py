@@ -88,19 +88,20 @@ def search(query: str, limit: int = 5) -> list[Place]:
     cached: list[Place] | None = cache.get(key)
     if cached is not None:
         return cached
-    last_error: ExternalServiceError | None = None
+    failures: list[str] = []
     for name in settings.GEOCODERS:
         try:
             places = _PROVIDERS[name](text, limit)
         except ExternalServiceError as exc:
-            last_error = exc
+            failures.append(exc.message)
             continue
-        if places or name == settings.GEOCODERS[-1]:
+        if places:
             cache.set(key, places, CACHE_TTL_S)
             return places
-    if last_error is not None:
-        raise last_error
-    return []
+        failures.append(f"{name}: no results")
+    if all("no results" in f for f in failures):
+        return []
+    raise ExternalServiceError("Geocoding failed. " + "; ".join(failures), service="Geocoding")
 
 
 def resolve(value: Location | str) -> Location:
