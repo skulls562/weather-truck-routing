@@ -252,3 +252,8 @@ def test_heatmap_validates_path(client, world, bad):
 
 def test_health(client):
     assert client.get("/api/health").json() == {"status": "ok"}
+
+
+def test_referrer_policy_lets_openstreetmap_tiles_see_the_origin(client, world):
+    res = client.get("/api/health")
+    assert res.headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
