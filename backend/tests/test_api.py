@@ -186,7 +186,9 @@ def test_open_meteo_rate_limit_is_reported(client, world):
     world.meteo_status = 429
     res = client.post("/api/plan", payload(), format="json")
     assert res.status_code == 502
-    assert "rate limit" in res.json()["error"]["message"]
+    message = res.json()["error"]["message"]
+    assert "rate limit" in message
+    assert "MET Norway" in message  # the fallback was tried and also failed
 
 
 def test_open_meteo_rejection_is_a_422(client, world):

@@ -1,4 +1,4 @@
-"""Hourly weather from Open-Meteo (no API key), batched, parallel and cached."""
+"""Hourly weather: Open-Meteo first (batched), MET Norway as fallback; parallel and cached."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from django.core.cache import cache
 
 from core.geo import LatLon
 from core.risk import Weather
+from services import weather_metno
 from services.errors import ExternalServiceError, UnprocessableRequestError
 from services.http import get_json
 
@@ -20,6 +21,9 @@ SERVICE = "Open-Meteo"
 CACHE_TTL_S = 1800
 BATCH_SIZE = 100
 MAX_WORKERS = 3
+METNO_WORKERS = 8
+PRIMARY_COOLDOWN_S = 300  # after an Open-Meteo failure, go straight to the fallback for a while
+PRIMARY_DOWN_KEY = "om:primary-down"
 MM_PER_INCH = 25.4
 CM_PER_INCH = 2.54
 COORD_DECIMALS = 2  # ~1 km, finer than the forecast model grid
@@ -113,10 +117,51 @@ def _chunks(items: list[GridKey], size: int) -> Iterable[list[GridKey]]:
         yield items[i : i + size]
 
 
+def _fetch_fallback(missing: list[GridKey]) -> dict[GridKey, HourlySeries]:
+    """MET Norway, one request per point."""
+
+    def one(key: GridKey) -> HourlySeries:
+        first, hours = weather_metno.fetch_point(*key)
+        return HourlySeries(start=first, hours=hours)
+
+    with ThreadPoolExecutor(max_workers=METNO_WORKERS) as pool:
+        return dict(zip(missing, pool.map(one, missing), strict=True))
+
+
+def _fetch_primary(missing: list[GridKey], start: date, end: date) -> dict[GridKey, HourlySeries]:
+    batches = list(_chunks(missing, BATCH_SIZE))
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
+        results = list(pool.map(lambda b: _fetch_batch(b, start, end), batches))
+    return {
+        k: s
+        for batch, rows in zip(batches, results, strict=True)
+        for k, s in zip(batch, rows, strict=True)
+    }
+
+
+def _fetch_missing(missing: list[GridKey], start: date, end: date) -> dict[GridKey, HourlySeries]:
+    """Fetch from Open-Meteo, or from MET Norway when it fails (or recently failed)."""
+    primary_failure: str | None = None
+    if cache.get(PRIMARY_DOWN_KEY):
+        primary_failure = "Open-Meteo skipped after a recent failure"
+    else:
+        try:
+            return _fetch_primary(missing, start, end)
+        except ExternalServiceError as exc:
+            primary_failure = exc.message
+            cache.set(PRIMARY_DOWN_KEY, True, PRIMARY_COOLDOWN_S)
+    try:
+        return _fetch_fallback(missing)
+    except ExternalServiceError as exc:
+        raise ExternalServiceError(
+            f"Weather unavailable. {primary_failure}; {exc.message}", service=SERVICE
+        ) from exc
+
+
 def fetch_series(points: Iterable[LatLon], start: date, end: date) -> dict[GridKey, HourlySeries]:
     """Hourly series for every distinct (rounded) point covering [start, end] UTC dates."""
     keys = sorted({grid_key(p) for p in points})
-    cache_keys = {k: f"om:{k[0]}:{k[1]}:{start}:{end}" for k in keys}
+    cache_keys = {k: f"wx:{k[0]}:{k[1]}:{start}:{end}" for k in keys}
     found: dict[GridKey, HourlySeries] = {}
     for key, cache_key in cache_keys.items():
         hit = cache.get(cache_key)
@@ -124,13 +169,10 @@ def fetch_series(points: Iterable[LatLon], start: date, end: date) -> dict[GridK
             found[key] = hit
     missing = [k for k in keys if k not in found]
     if missing:
-        batches = list(_chunks(missing, BATCH_SIZE))
-        with ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-            results = list(pool.map(lambda b: _fetch_batch(b, start, end), batches))
-        for batch, series_list in zip(batches, results, strict=True):
-            for key, series in zip(batch, series_list, strict=True):
-                found[key] = series
-                cache.set(cache_keys[key], series, CACHE_TTL_S)
+        fetched = _fetch_missing(missing, start, end)
+        for key, series in fetched.items():
+            found[key] = series
+            cache.set(cache_keys[key], series, CACHE_TTL_S)
     return found
 
 

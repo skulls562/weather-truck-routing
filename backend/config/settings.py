@@ -82,12 +82,16 @@ OPEN_METEO_GEOCODING_URL = os.environ.get(
 ).rstrip("/")
 PHOTON_URL = os.environ.get("PHOTON_URL", "https://photon.komoot.io").rstrip("/")
 NOMINATIM_URL = os.environ.get("NOMINATIM_URL", "https://nominatim.openstreetmap.org").rstrip("/")
+METNO_URL = os.environ.get("METNO_URL", "https://api.met.no").rstrip("/")
 OPEN_METEO_URL = os.environ.get("OPEN_METEO_URL", "https://api.open-meteo.com").rstrip("/")
 GEOCODE_COUNTRIES = os.environ.get("GEOCODE_COUNTRIES", "us")
 NOMINATIM_MIN_INTERVAL_S = float(os.environ.get("NOMINATIM_MIN_INTERVAL_S", "1.0"))
 HTTP_TIMEOUT_S = float(os.environ.get("HTTP_TIMEOUT_S", "20"))
 HTTP_RETRIES = int(os.environ.get("HTTP_RETRIES", "2"))
-HTTP_USER_AGENT = "spotter-truck-routing-assessment"
+HTTP_USER_AGENT = os.environ.get(
+    "HTTP_USER_AGENT",
+    "weather-truck-routing-assessment (+https://github.com/skulls562/weather-truck-routing)",
+)
 
 LOGGING = {
     "version": 1,
