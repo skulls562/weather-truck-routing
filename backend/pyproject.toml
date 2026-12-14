@@ -1,0 +1,47 @@
+[project]
+name = "weather-truck-routing"
+version = "0.1.0"
+description = "Weather-aware truck routing: backend API (Django + DRF)"
+requires-python = ">=3.13"
+dependencies = [
+    "django>=5.1,<5.3",
+    "djangorestframework>=3.15",
+    "django-cors-headers>=4.4",
+    "requests>=2.32",
+    "whitenoise>=6.7",
+    "gunicorn>=23.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-django>=4.9",
+    "responses>=0.25",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "types-requests>=2.32",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "config.settings_test"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4", "RET", "PL"]
+ignore = ["PLR2004", "PLR0913"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+ignore_missing_imports = true
+disallow_subclassing_any = false
+exclude = ["tests/"]
