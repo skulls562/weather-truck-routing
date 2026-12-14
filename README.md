@@ -165,7 +165,7 @@ OPEN_METEO_URL=http://localhost:9999 DJANGO_DEBUG=1 uv run python manage.py runs
 
 **Frontend.** Paleta apta para daltonismo (teal, amarillo, naranja, rojo, violeta) y nunca solo color: cada nivel tiene etiqueta y No Travel va con línea discontinua. Mapa con `preferCanvas`. Autocompletar con *debounce* de 450 ms, cancelación de peticiones y navegación por teclado. Estados de carga y error explícitos; el error de una API externa dice cuál falló. Responsive (en móvil el panel pasa encima del mapa). Los mosaicos son los de OpenStreetMap oscurecidos con un filtro CSS (los mosaicos oscuros de CARTO ahora exigen clave).
 
-**Backend.** Sin base de datos (sin estado), caché `LocMemCache`, `requests` con reintentos (5xx y fallos de conexión; el 429 no se reintenta: se pasa al proveedor de respaldo) y *timeouts*, throttle por IP, validación con serializers (rangos, peso 0-200,000 lb, salida entre −24 h y +14 días), CORS acotado a `/api/`, Nominatim con `User-Agent` genérico, 1 petición/s y caché de 24 h. Gunicorn con 1 worker y 8 hilos para compartir caché y el límite de Nominatim.
+**Backend.** Sin base de datos (sin estado), caché `LocMemCache`, `requests` con reintentos (5xx y fallos de conexión; el 429 no se reintenta: se pasa al proveedor de respaldo; Open-Meteo falla rápido, con 6 s de espera y sin reintentos, y MET Norway reintenta cada punto hasta 3 veces) y *timeouts*, throttle por IP, validación con serializers (rangos, peso 0-200,000 lb, salida entre −24 h y +14 días), CORS acotado a `/api/`, Nominatim con `User-Agent` genérico, 1 petición/s y caché de 24 h. Gunicorn con 1 worker y 8 hilos para compartir caché y el límite de Nominatim.
 
 ## Limitaciones (honestas)
 

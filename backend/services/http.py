@@ -15,9 +15,9 @@ from services.errors import ExternalServiceError
 _RETRY_STATUSES = (500, 502, 503, 504)
 
 
-def _build_session() -> requests.Session:
+def _build_session(retries: int) -> requests.Session:
     retry = Retry(
-        total=settings.HTTP_RETRIES,
+        total=retries,
         backoff_factor=0.6,
         status_forcelist=_RETRY_STATUSES,
         allowed_methods=("GET",),
@@ -32,7 +32,8 @@ def _build_session() -> requests.Session:
     return session
 
 
-_session = _build_session()
+_session = _build_session(settings.HTTP_RETRIES)
+_session_fail_fast = _build_session(0)  # for a primary provider that has a fallback
 
 
 def get_json(
@@ -41,14 +42,19 @@ def get_json(
     params: dict[str, Any] | None = None,
     *,
     ok_statuses: tuple[int, ...] = (200,),
+    fail_fast: bool = False,
+    timeout_s: float | None = None,
 ) -> Any:
     """GET `url` and decode JSON, raising ExternalServiceError on any failure.
 
     Statuses listed in `ok_statuses` are decoded and returned so that callers can read
     a service-specific error body (e.g. OSRM answers 400 with a ``NoRoute`` code).
+    `fail_fast` skips network retries and `timeout_s` overrides the default timeout; both are for
+    callers that have a fallback and would rather switch than wait.
     """
+    session = _session_fail_fast if fail_fast else _session
     try:
-        response = _session.get(url, params=params, timeout=settings.HTTP_TIMEOUT_S)
+        response = session.get(url, params=params, timeout=timeout_s or settings.HTTP_TIMEOUT_S)
     except requests.Timeout as exc:
         raise ExternalServiceError(f"{service} timed out", service=service) from exc
     except requests.RequestException as exc:

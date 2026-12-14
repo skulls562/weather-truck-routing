@@ -75,3 +75,15 @@ def test_unexpected_met_format_is_an_upstream_error():
     responses.add(responses.GET, MET, json={"properties": {}})
     with pytest.raises(Exception, match="unexpected format"):
         weather_metno.fetch_point(41.0, -87.0)
+
+
+@responses.activate
+def test_a_flaky_met_point_is_retried_before_giving_up():
+    cache.clear()
+    responses.add(responses.GET, OPEN_METEO, status=429)
+    responses.add(responses.GET, MET, status=503)
+    responses.add(responses.GET, MET, json=body([entry(T0 + timedelta(hours=h)) for h in range(3)]))
+    day = date(2026, 12, 15)
+    series = weather.fetch_series([(41.5, -87.5)], day, day)
+    assert len(series[weather.grid_key((41.5, -87.5))].hours) == 3
+    assert sum(1 for c in responses.calls if "api.met.no" in c.request.url) == 2

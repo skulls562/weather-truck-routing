@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ CACHE_TTL_S = 1800
 BATCH_SIZE = 100
 MAX_WORKERS = 3
 METNO_WORKERS = 8
+PRIMARY_TIMEOUT_S = 6.0  # Open-Meteo is the fast path; if it is slow, switch instead of waiting
+METNO_ATTEMPTS = 3  # per point: one flaky connection must not sink a 200-point heat map
 PRIMARY_COOLDOWN_S = 300  # after an Open-Meteo failure, go straight to the fallback for a while
 PRIMARY_DOWN_KEY = "om:primary-down"
 MM_PER_INCH = 25.4
@@ -99,7 +102,12 @@ def _fetch_batch(points: Sequence[GridKey], start: date, end: date) -> list[Hour
         "end_date": end.isoformat(),
     }
     body = get_json(
-        SERVICE, f"{settings.OPEN_METEO_URL}/v1/forecast", params, ok_statuses=(200, 400)
+        SERVICE,
+        f"{settings.OPEN_METEO_URL}/v1/forecast",
+        params,
+        ok_statuses=(200, 400),
+        fail_fast=True,
+        timeout_s=PRIMARY_TIMEOUT_S,
     )
     if isinstance(body, dict) and body.get("error"):
         reason = body.get("reason", "request rejected")
@@ -117,15 +125,23 @@ def _chunks(items: list[GridKey], size: int) -> Iterable[list[GridKey]]:
         yield items[i : i + size]
 
 
+def _fetch_point_with_retries(key: GridKey) -> HourlySeries:
+    for attempt in range(METNO_ATTEMPTS):
+        try:
+            first, hours = weather_metno.fetch_point(*key)
+        except ExternalServiceError:
+            if attempt == METNO_ATTEMPTS - 1:
+                raise
+            time.sleep(0.3 * (attempt + 1))
+        else:
+            return HourlySeries(start=first, hours=hours)
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def _fetch_fallback(missing: list[GridKey]) -> dict[GridKey, HourlySeries]:
     """MET Norway, one request per point."""
-
-    def one(key: GridKey) -> HourlySeries:
-        first, hours = weather_metno.fetch_point(*key)
-        return HourlySeries(start=first, hours=hours)
-
     with ThreadPoolExecutor(max_workers=METNO_WORKERS) as pool:
-        return dict(zip(missing, pool.map(one, missing), strict=True))
+        return dict(zip(missing, pool.map(_fetch_point_with_retries, missing), strict=True))
 
 
 def _fetch_primary(missing: list[GridKey], start: date, end: date) -> dict[GridKey, HourlySeries]:
