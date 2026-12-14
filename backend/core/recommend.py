@@ -95,7 +95,7 @@ def _fmt_value(criterion: str, m: RouteMetrics) -> str:
         "severe_miles": f"{m.severe_miles:.1f} mi Severe",
         "high_miles": f"{m.high_miles:.1f} mi High",
         "avg_risk": f"average risk {m.avg_risk:.2f}",
-        "duration": f"{m.duration_min:.0f} min",
+        "duration": f"{m.duration_min:.1f} min",
     }.get(criterion, "")
 
 
