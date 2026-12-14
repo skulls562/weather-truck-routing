@@ -12,3 +12,4 @@ REST_FRAMEWORK = {  # noqa: F405
     **REST_FRAMEWORK,  # noqa: F405
     "DEFAULT_THROTTLE_CLASSES": [],
 }
+GEOCODERS = ["nominatim"]  # tests that need Photon override this setting

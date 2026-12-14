@@ -1,4 +1,8 @@
-"""Geocoding through Nominatim (OpenStreetMap), cached and rate-limited to 1 req/s."""
+"""Geocoding with Photon first and Nominatim (OpenStreetMap) as fallback, cached.
+
+Nominatim blocks many shared cloud IPs, so Photon (also OpenStreetMap data, no key) is tried first.
+Nominatim calls stay rate-limited to 1 req/s.
+"""
 
 from __future__ import annotations
 
@@ -6,15 +10,17 @@ import threading
 import time
 from dataclasses import dataclass
 from hashlib import sha256
+from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache
 
 from core.models import Location
-from services.errors import UnprocessableRequestError
+from services.errors import ExternalServiceError, UnprocessableRequestError
 from services.http import get_json
 
 SERVICE = "Nominatim"
+PHOTON_SERVICE = "Photon"
 CACHE_TTL_S = 24 * 3600
 _throttle_lock = threading.Lock()
 _last_call = 0.0
@@ -41,8 +47,39 @@ def _parse(items: list[dict[str, str]]) -> list[Place]:
     return [Place(i["display_name"], float(i["lat"]), float(i["lon"])) for i in items]
 
 
+def _parse_photon(payload: Any, countries: str) -> list[Place]:
+    allowed = {c.strip().upper() for c in countries.split(",") if c.strip()}
+    places: list[Place] = []
+    for feature in payload.get("features", []):
+        props = feature["properties"]
+        if allowed and str(props.get("countrycode", "")).upper() not in allowed:
+            continue
+        lon, lat = feature["geometry"]["coordinates"]
+        label = ", ".join(str(props[k]) for k in ("name", "state", "country") if props.get(k))
+        if label:
+            places.append(Place(label, float(lat), float(lon)))
+    return places
+
+
+def _search_photon(text: str, limit: int) -> list[Place]:
+    params: dict[str, str | int] = {"q": text, "limit": limit * 3, "lang": "en"}
+    payload = get_json(PHOTON_SERVICE, f"{settings.PHOTON_URL}/api/", params)
+    return _parse_photon(payload, settings.GEOCODE_COUNTRIES)[:limit]
+
+
+def _search_nominatim(text: str, limit: int) -> list[Place]:
+    _wait_for_slot()
+    params = {"q": text, "format": "jsonv2", "limit": limit, "addressdetails": 0}
+    if settings.GEOCODE_COUNTRIES:
+        params["countrycodes"] = settings.GEOCODE_COUNTRIES
+    return _parse(get_json(SERVICE, f"{settings.NOMINATIM_URL}/search", params))
+
+
+_PROVIDERS = {"photon": _search_photon, "nominatim": _search_nominatim}
+
+
 def search(query: str, limit: int = 5) -> list[Place]:
-    """Places matching `query` (cached by normalized text)."""
+    """Places matching `query` (cached by normalized text); providers are tried in order."""
     text = " ".join(query.split())
     key = (
         "geocode:"
@@ -51,14 +88,19 @@ def search(query: str, limit: int = 5) -> list[Place]:
     cached: list[Place] | None = cache.get(key)
     if cached is not None:
         return cached
-    _wait_for_slot()
-    params = {"q": text, "format": "jsonv2", "limit": limit, "addressdetails": 0}
-    if settings.GEOCODE_COUNTRIES:
-        params["countrycodes"] = settings.GEOCODE_COUNTRIES
-    items = get_json(SERVICE, f"{settings.NOMINATIM_URL}/search", params)
-    places = _parse(items)
-    cache.set(key, places, CACHE_TTL_S)
-    return places
+    last_error: ExternalServiceError | None = None
+    for name in settings.GEOCODERS:
+        try:
+            places = _PROVIDERS[name](text, limit)
+        except ExternalServiceError as exc:
+            last_error = exc
+            continue
+        if places or name == settings.GEOCODERS[-1]:
+            cache.set(key, places, CACHE_TTL_S)
+            return places
+    if last_error is not None:
+        raise last_error
+    return []
 
 
 def resolve(value: Location | str) -> Location:

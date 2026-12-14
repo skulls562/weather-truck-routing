@@ -18,7 +18,7 @@ Aplicación web que ayuda a un camionero a elegir la ruta más segura según el 
 
 ## Qué hace
 
-1. **Entradas:** origen y destino (autocompletar con Nominatim), fecha y hora de salida, peso de la carga (lb) e intervalo de muestreo (10, 25 o 50 millas).
+1. **Entradas:** origen y destino (autocompletar con Photon, con Nominatim de respaldo), fecha y hora de salida, peso de la carga (lb) e intervalo de muestreo (10, 25 o 50 millas).
 2. **Rutas:** pide a OSRM hasta 3 rutas distintas. Si OSRM devuelve menos, completa con variantes que pasan por un punto intermedio desplazado y las marca como tales.
 3. **Checkpoints:** cada 10/25/50 millas de distancia acumulada, más el origen y el destino. La **ETA** de cada checkpoint se calcula con la duración de OSRM.
 4. **Clima:** Open-Meteo, por lotes y en paralelo, tomando la hora más cercana a la ETA de cada checkpoint.
@@ -47,7 +47,7 @@ flowchart LR
   PLAN --> SVC --> CACHE
   SVC -->|rutas| OSRM[(OSRM público)]
   SVC -->|clima horario| METEO[(Open-Meteo)]
-  SVC -->|búsqueda| NOM[(Nominatim)]
+  SVC -->|búsqueda| NOM[(Photon / Nominatim)]
 ```
 
 ```
@@ -74,7 +74,7 @@ frontend/
 | `GET` | `/api/geocode?q=` | Hasta 5 lugares (`label`, `lat`, `lon`). |
 | `GET` | `/api/health` | Comprobación de vida. |
 
-Errores: siempre `{"error": {"code", "message", "service?", "fields?"}}`. 400 = entrada inválida (con errores por campo), 422 = petición válida pero sin solución (sin ruta, lugar inexistente, pronóstico fuera de rango), 502 = falla de una API externa (indica cuál: OSRM, Open-Meteo, Nominatim; incluye límite de peticiones y *timeouts*).
+Errores: siempre `{"error": {"code", "message", "service?", "fields?"}}`. 400 = entrada inválida (con errores por campo), 422 = petición válida pero sin solución (sin ruta, lugar inexistente, pronóstico fuera de rango), 502 = falla de una API externa (indica cuál: OSRM, Open-Meteo, Photon, Nominatim; incluye límite de peticiones y *timeouts*).
 
 Ejemplo:
 
@@ -121,7 +121,8 @@ Variables de entorno (ninguna es secreta salvo `DJANGO_SECRET_KEY`):
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` (solo en debug) | Lista separada por comas; en Render, `.onrender.com`. |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Solo para el front en otro origen; vacío = sin CORS. |
 | `API_THROTTLE_RATE` / `API_NUM_PROXIES` | `60/min` / sin definir | Límite por IP; con proxy delante define `API_NUM_PROXIES=1`. |
-| `OSRM_URL`, `NOMINATIM_URL`, `OPEN_METEO_URL` | servicios públicos | Para apuntar a instancias propias. |
+| `OSRM_URL`, `PHOTON_URL`, `NOMINATIM_URL`, `OPEN_METEO_URL` | servicios públicos | Para apuntar a instancias propias. |
+| `GEOCODERS` | `photon,nominatim` | Orden de los geocodificadores (el siguiente se usa si falla o no encuentra nada). |
 | `GEOCODE_COUNTRIES` | `us` | Filtro de país del autocompletar. |
 | `VITE_API_BASE` (build del front) | vacío = mismo origen | URL del API si se aloja aparte. |
 
@@ -172,13 +173,13 @@ OPEN_METEO_URL=http://localhost:9999 DJANGO_DEBUG=1 uv run python manage.py runs
 - La **ETA asume velocidad constante** (la duración OSRM repartida por distancia): sin paradas, descansos obligatorios, tráfico ni horas de servicio. En viajes de más de un día esto desplaza las horas de llegada reales.
 - Las horas se muestran en la **zona horaria del navegador**, no en la local de cada checkpoint.
 - **Open-Meteo:** el pronóstico gratuito llega a unos 16 días; aquí se limita la salida a +14 días y el mapa de calor a 48 h. Viento a 10 m (no rachas) y precipitación horaria del modelo (malla de pocos km): sirve para tendencia, no es una observación puntual. Límites de uso gratuito para uso no comercial.
-- **Nominatim** también es público (1 req/s): el autocompletar puede ir lento si se abusa. El geocoding está restringido a EE. UU. por defecto (`GEOCODE_COUNTRIES`).
+- **Geocoding:** Nominatim rechazó las peticiones desde la IP de Render al desplegar (HTTP 629), así que Photon (datos de OpenStreetMap, sin clave) va primero y Nominatim queda de respaldo a 1 req/s. Photon también es público: el autocompletar puede ir lento si se abusa. El geocoding está restringido a EE. UU. por defecto (`GEOCODE_COUNTRIES`).
 - La caché es en memoria de un proceso: se pierde al reiniciar y no se comparte entre instancias.
 - No hay pruebas E2E automatizadas del navegador; la UI se verificó a mano (ver abajo). Docker no se pudo construir en la máquina donde se desarrolló (el motor no estaba iniciado); el `Dockerfile` y `docker-compose.yml` siguen la misma ruta que sí se probó sin contenedor (ver abajo).
 
 ## Verificación realizada
 
-- `pytest`: **116 pruebas** (todos los umbrales y límites exactos de viento/lluvia/nieve, las tres reglas de carga, empates y desempates de la recomendación, rutas No Travel, muestreo/ETA/geometría, y los endpoints con OSRM, Open-Meteo y Nominatim simulados al nivel HTTP: éxito, rutas completadas con variantes, validación 400, 422, 502, límite de tasa y caché).
+- `pytest`: **120 pruebas** (todos los umbrales y límites exactos de viento/lluvia/nieve, las tres reglas de carga, empates y desempates de la recomendación, rutas No Travel, muestreo/ETA/geometría, y los endpoints con OSRM, Open-Meteo, Photon y Nominatim simulados al nivel HTTP: éxito, rutas completadas con variantes, validación 400, 422, 502, límite de tasa y caché).
 - `vitest`: **19 pruebas** de utilidades del front (colores de riesgo, formatos, fechas, interpolación del heat map).
 - `ruff`, `mypy --strict` (backend), `tsc --noEmit` estricto y `eslint` (strict type-checked, sin `console`) en limpio; `npm run build` genera 394 kB (120 kB gzip).
 - **Con las APIs reales** (14-dic-2026): Chicago, IL → Denver, CO, 42,000 lb, cada 50 mi → 3 rutas (2 de OSRM + 1 variante) de 1004.4, 1046.3 y 1113.3 mi, 17 h 47 min la mejor; el clima real de ese día era Low en todo el recorrido y se recomendó la ruta A por tiempo. Joliet → Chicago (ruta corta, cada 10 mi) → 3 rutas de 5-7 checkpoints. Heat map real: 195 puntos × 49 horas en ~1 s. Las respuestas están en `evidence/*.json`.
