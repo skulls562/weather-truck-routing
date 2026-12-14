@@ -180,7 +180,7 @@ OPEN_METEO_URL=http://localhost:9999 DJANGO_DEBUG=1 uv run python manage.py runs
 
 ## Verificación realizada
 
-- `pytest`: ** pruebas** (todos los umbrales y límites exactos de viento/lluvia/nieve, las tres reglas de carga, empates y desempates de la recomendación, rutas No Travel, muestreo/ETA/geometría, y los endpoints con OSRM, Open-Meteo, su geocoder, Photon y Nominatim simulados al nivel HTTP: éxito, rutas completadas con variantes, validación 400, 422, 502, límite de tasa y caché).
+- `pytest`: **129 pruebas** (todos los umbrales y límites exactos de viento/lluvia/nieve, las tres reglas de carga, empates y desempates de la recomendación, rutas No Travel, muestreo/ETA/geometría, y los endpoints con OSRM, Open-Meteo, MET Norway, los geocoders, Photon y Nominatim simulados al nivel HTTP: éxito, rutas completadas con variantes, validación 400, 422, 502, límite de tasa y caché).
 - `vitest`: **19 pruebas** de utilidades del front (colores de riesgo, formatos, fechas, interpolación del heat map).
 - `ruff`, `mypy --strict` (backend), `tsc --noEmit` estricto y `eslint` (strict type-checked, sin `console`) en limpio; `npm run build` genera 394 kB (120 kB gzip).
 - **Con las APIs reales** (14-dic-2026): Chicago, IL → Denver, CO, 42,000 lb, cada 50 mi → 3 rutas (2 de OSRM + 1 variante) de 1004.4, 1046.3 y 1113.3 mi, 17 h 47 min la mejor; el clima real de ese día era Low en todo el recorrido y se recomendó la ruta A por tiempo. Joliet → Chicago (ruta corta, cada 10 mi) → 3 rutas de 5-7 checkpoints. Heat map real: 195 puntos × 49 horas en ~1 s. Las respuestas están en `evidence/*.json`.
